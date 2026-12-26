@@ -1,5 +1,7 @@
 package com.example.android_logininternet.portal
 
+import java.net.URI
+
 /**
  * 注入到认证页的自动填充脚本。
  *
@@ -14,6 +16,15 @@ package com.example.android_logininternet.portal
  * 脚本可以重复注入：用 window.__xtuRunning / window.__xtuDone 两个标记保证只填一次、只点一次。
  */
 object PortalAutofill {
+    private const val HOST = "zz.xtu.edu.cn"
+
+    internal fun isTrustedPage(url: String?): Boolean {
+        if (url == null) return false
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            (uri.rawAuthority.equals(HOST, ignoreCase = true) ||
+                uri.rawAuthority.equals("$HOST:443", ignoreCase = true))
+    }
 
     /** 用账密生成注入脚本，字符串按 JSON 规则转义。 */
     fun script(account: String, password: String, token: Int): String =
@@ -139,6 +150,30 @@ object PortalAutofill {
 
     private const val SCRIPT = """
 (function () {
+  // evaluateJavascript 排队期间可能已发生导航，必须在实际执行的文档里再次检查。
+  var trustedOrigin = "https://$HOST";
+  if (location.protocol !== "https:" || location.origin !== trustedOrigin ||
+      location.username || location.password) return;
+
+  function trustedTarget(el) {
+    if (!el) return true;
+    try {
+      var doc = el.ownerDocument;
+      if (doc.location.protocol !== "https:" || doc.location.origin !== trustedOrigin) return false;
+      var form = el.tagName === "FORM" ? el : el.form;
+      var action = el.getAttribute("formaction");
+      if (action === null && form) action = form.getAttribute("action");
+      var target = new URL(action || doc.location.href, doc.baseURI);
+      return target.protocol === "https:" && target.origin === trustedOrigin &&
+        !target.username && !target.password;
+    } catch (e) { return false; }
+  }
+
+  function skipUnsafeForm() {
+    window.__xtuRunning = false;
+    report("skip", "非可信认证表单");
+  }
+
   var ACCOUNT = "__ACCOUNT__";
   var PASSWORD = "__PASSWORD__";
   var TOKEN = "__TOKEN__";
@@ -236,6 +271,7 @@ object PortalAutofill {
     var btn = findInDocs("#submitBtn") || findInDocs("button[type=submit]");
     if (!btn) {
       var form = findInDocs("#normalLoginForm");
+      if (!trustedTarget(form)) return skipUnsafeForm();
       report("submitViaForm", "no button, form=" + (!!form));
       window.__xtuDone = true;
       if (form) { try { form.requestSubmit ? form.requestSubmit() : form.submit(); } catch (e) { report("error", "form submit: " + e); } }
@@ -244,6 +280,10 @@ object PortalAutofill {
     var n = 0;
     var timer = setInterval(function () {
       n++;
+      if (!trustedTarget(btn)) {
+        clearInterval(timer);
+        return skipUnsafeForm();
+      }
       var disabled = btn.disabled || btn.classList.contains("disabled") || btn.classList.contains("ant-btn-disabled");
       if (!disabled) {
         clearInterval(timer);
@@ -261,6 +301,7 @@ object PortalAutofill {
         window.__xtuDone = true;
         report("submitFallback", "button disabled after " + (n * 250) + "ms");
         var form2 = findInDocs("#normalLoginForm");
+        if (!trustedTarget(form2)) return skipUnsafeForm();
         if (form2) { try { form2.requestSubmit ? form2.requestSubmit() : form2.submit(); } catch (e) { report("error", "fallback submit: " + e); } }
       }
     }, 250);
@@ -351,6 +392,8 @@ object PortalAutofill {
       return;
     }
 
+    var button = findInDocs("#submitBtn") || findInDocs("button[type=submit]");
+    if (!trustedTarget(user) || !trustedTarget(pass) || !trustedTarget(button)) return skipUnsafeForm();
     var changed = false;
     if (user.value !== ACCOUNT) { setValue(user, ACCOUNT); changed = true; }
     if (pass.value !== PASSWORD) { setValue(pass, PASSWORD); changed = true; }

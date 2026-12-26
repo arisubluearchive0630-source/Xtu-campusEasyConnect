@@ -35,8 +35,11 @@ private class PortalJsBridge(private val onEvent: (String, String) -> Unit) {
 private fun injectAll(view: WebView, account: String, password: String, token: Int, tag: String) {
     EventLog.add("web", "注入全部脚本 " + tag + " token=" + token)
     if (account.isNotBlank() && password.isNotBlank()) {
-        view.evaluateJavascript(PortalAutofill.script(account, password, token)) { result ->
-            EventLog.add("js", "inject#" + token + " result=" + result)
+        // 延迟注入时以 WebView 当前地址为准，不能复用导航回调中的旧 URL。
+        if (PortalAutofill.isTrustedPage(view.url)) {
+            view.evaluateJavascript(PortalAutofill.script(account, password, token)) { result ->
+                EventLog.add("js", "inject#" + token + " result=" + result)
+            }
         }
     } else {
         EventLog.add("web", "账密为空，只注入检测脚本")
@@ -129,7 +132,7 @@ fun PortalWebView(
                     if (url == null || view == null) return
                     EventLog.add("web", "onPageStarted " + url)
                     currentOnUrl(url)
-                    // 每一次导航（不管什么页面）都立即注入全部脚本，
+                    // 每次导航都尝试注入，账密脚本由 injectAll 校验来源。
                     // 再按几个时间点补注入：Angular 渲染时机不确定，
                     // 认证页也常年挂着长连接，onPageFinished 可能永远不来。
                     val seq = navSeq.incrementAndGet()
@@ -196,8 +199,7 @@ fun PortalWebView(
         if (portalUrl.isNotBlank()) {
             EventLog.add("web", "loadUrl " + portalUrl)
             webView.loadUrl(portalUrl)
-            // 页面开着就一直每 1.2 秒把全部脚本再注入一遍：任何时刻出现的页面
-            //（包括跳转后、SPA 换路由后新打开的页面）都会被填表。
+            // 每 1.2 秒重试，覆盖可信认证页的跳转及 SPA 路由变化。
             // 脚本内部按 URL 重置守卫，所以换页会重新填，同页重复注入是空操作。
             var round = 0
             while (true) {
