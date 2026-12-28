@@ -209,6 +209,24 @@ object PortalAutofill {
     return;
   }
 
+  // 弹窗可能出现在填表前或提交后，独立检查并限制对同一按钮的点击频率。
+  if (window.__xtuAgreementUrl !== location.href) {
+    var agreementUrl = location.href;
+    window.__xtuAgreementUrl = agreementUrl;
+    clearInterval(window.__xtuAgreementTimer);
+    var agreementClicks = new WeakMap();
+    acceptAgreementDialog();
+    var agreementDeadline = Date.now() + 45000;
+    window.__xtuAgreementTimer = setInterval(function () {
+      if (location.href !== agreementUrl || Date.now() >= agreementDeadline || checkOffHours()) {
+        clearInterval(window.__xtuAgreementTimer);
+        window.__xtuAgreementTimer = null;
+        return;
+      }
+      acceptAgreementDialog();
+    }, 500);
+  }
+
   // 页内路由/整页跳转都可能换掉 DOM：URL 变了就重新武装守卫，
   // 保证每个打开的页面都能重新走一遍填表。
   try {
@@ -290,12 +308,6 @@ object PortalAutofill {
         window.__xtuDone = true;
         report("submitted", "clicked after " + (n * 250) + "ms");
         btn.click();
-        var polls = 0;
-        var watch = setInterval(function () {
-          polls++;
-          acceptAgreementDialog();
-          if (polls >= 24) clearInterval(watch);
-        }, 500);
       } else if (n >= 24) {
         clearInterval(timer);
         window.__xtuDone = true;
@@ -334,33 +346,36 @@ object PortalAutofill {
     }
   }
 
-  /** 找当前显示的弹窗（ant-modal 一类）。 */
-  function findDialog() {
-    var wraps = document.querySelectorAll(".ant-modal-wrap, .ant-modal, .ant-dialog, .van-dialog");
-    for (var i = 0; i < wraps.length; i++) {
-      var w = wraps[i];
-      if (!w.offsetParent) continue;
-      var text = (w.innerText || "").replace(/\s+/g, " ").slice(0, 160);
-      if (text) return { el: w, text: text };
-    }
-    return null;
-  }
-
-  /** 只自动确认"协议类"弹窗，其它（比如密码错误）只记录不关闭。 */
+  /** 在可信页面的弹窗中寻找可见、可用的同意按钮。 */
   function acceptAgreementDialog() {
-    var d = findDialog();
-    if (!d) return false;
-    if (d.text === window.__xtuLastDialog) return false;
-    window.__xtuLastDialog = d.text;
-    report("dialog", d.text);
-    if (!/协议|同意/.test(d.text)) return false;
-    var btns = d.el.querySelectorAll("button, a.ant-btn");
-    for (var i = 0; i < btns.length; i++) {
-      var t = (btns[i].innerText || "").trim();
-      if (/同意/.test(t)) {
-        report("dialogClick", t);
-        btns[i].click();
-        return true;
+    var ds = docs();
+    for (var i = 0; i < ds.length; i++) {
+      var dialogs = ds[i].querySelectorAll(
+        ".ant-modal-wrap, .ant-modal, .ant-dialog, .van-dialog, [role=dialog], dialog[open]"
+      );
+      for (var j = 0; j < dialogs.length; j++) {
+        var buttons = dialogs[j].querySelectorAll("button, a.ant-btn, [role=button], input[type=button]");
+        for (var k = 0; k < buttons.length; k++) {
+          var button = buttons[k];
+          var text = (button.innerText || button.value || "").replace(/\s+/g, "").trim();
+          if (!/^(同意|我同意|同意协议|同意并继续|同意并登录|同意并连接)$/.test(text)) continue;
+          if (!button.getClientRects().length ||
+              ds[i].defaultView.getComputedStyle(button).visibility !== "visible" ||
+              button.disabled || button.getAttribute("aria-disabled") === "true" ||
+              button.classList.contains("ant-btn-disabled") || button.classList.contains("disabled") ||
+              !trustedTarget(button)) continue;
+          var href = button.getAttribute("href");
+          if (href && href !== "javascript:void(0)" && !href.startsWith("#")) {
+            try { if (new URL(href, ds[i].baseURI).origin !== trustedOrigin) continue; }
+            catch (e) { continue; }
+          }
+          var lastClick = agreementClicks.get(button);
+          if (lastClick !== undefined && Date.now() - lastClick < 1200) continue;
+          agreementClicks.set(button, Date.now());
+          if (lastClick === undefined) report("dialogClick", text);
+          button.click();
+          return true;
+        }
       }
     }
     return false;

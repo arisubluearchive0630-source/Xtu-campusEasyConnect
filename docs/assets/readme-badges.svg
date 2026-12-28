@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 444 30">
+  <g font-family="system-ui, sans-serif" font-size="12" font-weight="700" text-anchor="middle">
+    <rect x="2" y="2" width="102" height="26" rx="13" fill="#ffd7a1"/>
+    <text x="53" y="19" fill="#683308">ANDROID 9+</text>
+    <rect x="112" y="2" width="92" height="26" rx="13" fill="#c5edcd"/>
+    <text x="158" y="19" fill="#164d33">后台重连</text>
+    <rect x="212" y="2" width="126" height="26" rx="13" fill="#ffd7a1"/>
+    <text x="275" y="19" fill="#683308">HTTPS 门户认证</text>
+    <rect x="346" y="2" width="96" height="26" rx="13" fill="#c5edcd"/>
+    <text x="394" y="19" fill="#164d33">MIT LICENSE</text>
+  </g>
+</svg>
