@@ -201,6 +201,11 @@ class LoginViewModel(app: Application) : AndroidViewModel(app) {
         refreshNetwork()
     }
 
+    fun handoffToBackground() {
+        // 终止还在跑的前台认证，释放进程网络绑定。已完成的状态继续留在界面。
+        if (state.value.running) stop() else closePortal()
+    }
+
     /** 关掉认证页（页面卡住时用）。 */
     fun closePortal() {
         EventLog.add("vm", "关闭认证页")
@@ -331,16 +336,11 @@ class LoginViewModel(app: Application) : AndroidViewModel(app) {
 
         // 2. 把本进程绑到 Wi-Fi：默认网络可能是蜂窝，不绑定就连不到校园网认证页
         val wifiNet = WifiNetworks.wifiNetwork(app)
-        val bound = WifiNetworks.bind(app, wifiNet)
-        EventLog.add("vm", "wifiNet=" + wifiNet + " bound=" + bound + " ssid=" + st.ssid)
-        _state.update {
-            it.copy(message = if (bound) "已切换到 Wi-Fi 通道（" + (st.ssid ?: "名称不可见") + "）" else "只用 Wi-Fi 连接")
-        }
-
-        // 3. 直接打开验证页面（认证页），不做任何联网探测/网关拦截、
-        //    不用 generate_204、也不用 123.123.123.123 当判据。
-        //    页面打开后由注入脚本填表、点登录，成功与否只看页面文字。
-        if (!aborted) {
+        withContext(Dispatchers.Main) {
+            if (aborted) return@withContext
+            val bound = WifiNetworks.bind(app, wifiNet)
+            EventLog.add("vm", "wifiNet=" + wifiNet + " bound=" + bound + " ssid=" + st.ssid)
+            // 直接打开认证页，成功与否由页面文案判断。
             EventLog.add("vm", "打开验证页面：" + AUTH_URL)
             _state.update {
                 it.copy(

@@ -45,6 +45,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.content.ContextCompat
+import com.example.android_logininternet.background.CampusLoginService
 import com.example.android_logininternet.portal.PortalWebView
 import com.example.android_logininternet.util.EventLog
 import com.example.android_logininternet.ui.settings.SettingsDialog
@@ -63,6 +65,18 @@ fun HomeScreen(vm: LoginViewModel = viewModel()) {
     var copied by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val backgroundRunning by CampusLoginService.running.collectAsStateWithLifecycle()
+    val backgroundStatus by CampusLoginService.status.collectAsStateWithLifecycle()
+    var backgroundMessage by remember { mutableStateOf("") }
+    val serviceIntent = Intent(context, CampusLoginService::class.java)
+    val startBackground = {
+        backgroundMessage = runCatching {
+            ContextCompat.startForegroundService(context, serviceIntent)
+        }.exceptionOrNull()?.let { "无法启动后台监听，请检查系统权限" }.orEmpty()
+    }
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { startBackground() }
     val versionName = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
@@ -80,6 +94,7 @@ fun HomeScreen(vm: LoginViewModel = viewModel()) {
     LaunchedEffect(Unit) {
         val needed = buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.NEARBY_WIFI_DEVICES)
             }
@@ -88,7 +103,10 @@ fun HomeScreen(vm: LoginViewModel = viewModel()) {
                 android.content.pm.PackageManager.PERMISSION_GRANTED
         }
         if (needed.isNotEmpty()) {
-            permissionLauncher.launch(needed.toTypedArray())
+            val request = if (Manifest.permission.ACCESS_FINE_LOCATION in needed) {
+                (needed + Manifest.permission.ACCESS_COARSE_LOCATION).distinct()
+            } else needed
+            permissionLauncher.launch(request.toTypedArray())
         } else {
             vm.refreshNetwork()
             vm.autoStartIfNeeded()
@@ -163,7 +181,7 @@ fun HomeScreen(vm: LoginViewModel = viewModel()) {
                             permissionLauncher.launch(
                                 arrayOf(
                                     Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.NEARBY_WIFI_DEVICES
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
                                 )
                             )
                         }) { Text("授权") }
@@ -243,6 +261,30 @@ fun HomeScreen(vm: LoginViewModel = viewModel()) {
             }
 
             Spacer(Modifier.height(12.dp))
+
+            OutlinedButton(onClick = {
+                vm.refreshNetwork()
+                backgroundMessage = ""
+                when {
+                    backgroundRunning -> context.stopService(serviceIntent)
+                    !vm.state.value.configured -> backgroundMessage = "请先在设置中填写学号和密码"
+                    !vm.state.value.hasFineLocation || !vm.state.value.locationEnabled ->
+                        backgroundMessage = "后台识别 Wi-Fi 需要精确定位权限和系统定位服务"
+                    Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED ->
+                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    else -> startBackground()
+                }
+            }) { Text(if (backgroundRunning) "停止后台自动登录" else "开启后台自动登录") }
+            if (backgroundMessage.isNotEmpty()) Text(backgroundMessage)
+            if (backgroundStatus.isNotEmpty()) Text(backgroundStatus)
+            if (backgroundRunning) {
+                Text("按 Home 键或锁屏后自动检查校园网", style = MaterialTheme.typography.bodySmall)
+                if (!androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                    Text("通知已关闭，登录失败时请回到此页查看", style = MaterialTheme.typography.bodySmall)
+                }
+            }
 
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 if (state.portalUrl != null) {

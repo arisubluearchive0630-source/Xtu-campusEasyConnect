@@ -140,6 +140,7 @@ fun PortalWebView(
                     val delays = longArrayOf(300L, 800L, 1500L, 3000L, 6000L)
                     delays.forEachIndexed { index, d ->
                         view.postDelayed({
+                            if (navSeq.get() != seq) return@postDelayed
                             injectAll(
                                 view,
                                 currentAccount,
@@ -166,6 +167,7 @@ fun PortalWebView(
                     injectAll(view, currentAccount, currentPassword, 60000 + seq, "finish#" + seq)
                     longArrayOf(300L, 1000L, 3000L).forEachIndexed { index, d ->
                         view.postDelayed({
+                            if (navSeq.get() != seq) return@postDelayed
                             injectAll(
                                 view,
                                 currentAccount,
@@ -214,6 +216,7 @@ fun PortalWebView(
 
     DisposableEffect(Unit) {
         onDispose {
+            navSeq.incrementAndGet()
             EventLog.add("web", "dispose WebView")
             webView.stopLoading()
             webView.destroy()
